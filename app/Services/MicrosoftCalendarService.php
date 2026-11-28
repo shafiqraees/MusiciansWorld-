@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Mail\BookingDetails;
 use App\Models\Booking;
 use App\Models\Event;
 use App\Models\IntegrationJob;
@@ -13,8 +14,8 @@ class MicrosoftCalendarService
 {
     public function syncBooking(Booking $booking): void
     {
-        $calendarId = $booking->resource->calendar_id
-            ?: config('services.microsoft.'.($booking->resource->slug === 'studio-a' ? 'studio_calendar' : 'soundtunnel_calendar'));
+        $booking->loadMissing('resource');
+        $calendarId = $this->bookingCalendarId($booking);
 
         if (! $this->configured() || ! $calendarId) {
             $this->recordFailure($booking, 'Microsoft 365 credentials or resource calendar are not configured.', 'sync_booking');
@@ -23,12 +24,13 @@ class MicrosoftCalendarService
         }
 
         try {
+            $timezone = $booking->resource?->timezone ?: 'America/Phoenix';
             $payload = [
-                'subject' => $booking->resource->name.' — '.$booking->customer_name.' ['.$booking->reference.']',
+                'subject' => ($booking->resource?->name ?: 'Studio A').' — '.$booking->customer_name.' ['.$booking->reference.']',
                 'body' => ['contentType' => 'text', 'content' => $this->bookingDetails($booking)],
-                'start' => ['dateTime' => $booking->starts_at->setTimezone($booking->resource->timezone)->format('Y-m-d\TH:i:s'), 'timeZone' => $booking->resource->timezone],
-                'end' => ['dateTime' => $booking->ends_at->setTimezone($booking->resource->timezone)->format('Y-m-d\TH:i:s'), 'timeZone' => $booking->resource->timezone],
-                'location' => ['displayName' => $booking->resource->name],
+                'start' => ['dateTime' => $booking->starts_at->format('Y-m-d\TH:i:s'), 'timeZone' => $timezone],
+                'end' => ['dateTime' => $booking->ends_at->format('Y-m-d\TH:i:s'), 'timeZone' => $timezone],
+                'location' => ['displayName' => ($booking->resource?->name ?: 'Studio A').', '.LOCATION],
             ];
             $response = $this->save($calendarId, $booking->calendar_event_id, $payload);
             $booking->update(['calendar_event_id' => $response->json('id') ?: $booking->calendar_event_id, 'calendar_sync_status' => 'synced', 'calendar_sync_error' => null]);
@@ -42,8 +44,8 @@ class MicrosoftCalendarService
         if (! $booking->calendar_event_id || ! $this->configured()) {
             return;
         }
-        $calendarId = $booking->resource->calendar_id
-            ?: config('services.microsoft.'.($booking->resource->slug === 'studio-a' ? 'studio_calendar' : 'soundtunnel_calendar'));
+        $booking->loadMissing('resource');
+        $calendarId = $this->bookingCalendarId($booking);
         if (! $calendarId) {
             return;
         }
@@ -145,13 +147,21 @@ class MicrosoftCalendarService
 
     private function bookingDetails(Booking $booking): string
     {
-        return implode("\n", array_filter([
-            'MWCN booking '.$booking->reference,
-            $booking->customer_name,
-            $booking->customer_email,
-            $booking->customer_phone,
-            $booking->notes,
-        ], fn ($line) => $line !== null && $line !== ''));
+        $lines = array_map(
+            fn (array $row): string => $row['label'].': '.$row['value'],
+            BookingDetails::rows($booking)
+        );
+        $lines[] = 'Payment: '.a_label($booking->payment_status);
+        $lines[] = 'Status: '.a_label($booking->status);
+
+        return mb_substr(implode("\n", $lines), 0, 8000);
+    }
+
+    private function bookingCalendarId(Booking $booking): ?string
+    {
+        return $booking->resource?->calendar_id
+            ?: config('services.microsoft.'.(($booking->resource?->slug === 'soundtunnel') ? 'soundtunnel_calendar' : 'studio_calendar'))
+            ?: config('services.microsoft.studio_calendar');
     }
 
     private function eventDetails(Event $event): string

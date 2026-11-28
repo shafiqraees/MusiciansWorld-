@@ -1,0 +1,88 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Booking;
+use App\Models\Resource;
+use App\Services\MicrosoftCalendarService;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class MicrosoftCalendarBookingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(DatabaseSeeder::class);
+    }
+
+    public function test_a_paid_booking_is_posted_to_the_booking_mailbox_calendar(): void
+    {
+        config([
+            'services.microsoft.tenant_id' => 'tenant-test',
+            'services.microsoft.client_id' => 'client-test',
+            'services.microsoft.client_secret' => 'secret-test',
+            'services.microsoft.studio_calendar' => 'booking@wavemakerconcepts.com',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']),
+            'https://graph.microsoft.com/*' => Http::response(['id' => 'AAMk-booking'], 201),
+        ]);
+
+        $studio = Resource::where('slug', 'studio-a')->firstOrFail();
+        $starts = now()->addDays(3)->setTime(18, 0);
+        $booking = Booking::create([
+            'reference' => 'BKG-CAL-1',
+            'resource_id' => $studio->id,
+            'service_type' => 'studio_booking',
+            'starts_at' => $starts,
+            'ends_at' => $starts->copy()->addHours(2),
+            'status' => 'confirmed',
+            'payment_status' => 'paid',
+            'subtotal_cents' => 8000,
+            'discount_cents' => 0,
+            'total_cents' => 8000,
+            'customer_name' => 'Rachel Hester',
+            'customer_email' => 'rachel@example.com',
+            'customer_phone' => '480-565-6708',
+            'notes' => 'Bring cables',
+            'meta' => [
+                'from' => $starts->format('m/d/Y g:i A'),
+                'to' => $starts->copy()->addHours(2)->format('m/d/Y g:i A'),
+                'rate' => 'standard',
+                'hourly_cents' => 4000,
+            ],
+            'calendar_sync_status' => 'pending',
+        ]);
+
+        app(MicrosoftCalendarService::class)->syncBooking($booking->fresh('resource'));
+
+        $booking->refresh();
+        $this->assertSame('synced', $booking->calendar_sync_status);
+        $this->assertSame('AAMk-booking', $booking->calendar_event_id);
+        Http::assertSent(function (Request $request) use ($starts): bool {
+            $body = $request->data();
+
+            return $request->method() === 'POST'
+                && $request->url() === 'https://graph.microsoft.com/v1.0/users/booking%40wavemakerconcepts.com/calendar/events'
+                && ($body['subject'] ?? null) === 'Studio A — Rachel Hester [BKG-CAL-1]'
+                && ($body['start']['dateTime'] ?? null) === $starts->format('Y-m-d\TH:i:s')
+                && ($body['end']['dateTime'] ?? null) === $starts->copy()->addHours(2)->format('Y-m-d\TH:i:s')
+                && ($body['start']['timeZone'] ?? null) === 'America/Phoenix'
+                && str_contains((string) ($body['location']['displayName'] ?? ''), 'Studio A')
+                && str_contains((string) ($body['body']['content'] ?? ''), 'Reference: BKG-CAL-1')
+                && str_contains((string) ($body['body']['content'] ?? ''), 'Name: Rachel Hester')
+                && str_contains((string) ($body['body']['content'] ?? ''), 'Email: rachel@example.com')
+                && str_contains((string) ($body['body']['content'] ?? ''), 'Phone: 480-565-6708')
+                && str_contains((string) ($body['body']['content'] ?? ''), 'Total: $80.00')
+                && str_contains((string) ($body['body']['content'] ?? ''), 'Notes: Bring cables')
+                && str_contains((string) ($body['body']['content'] ?? ''), 'Payment: Paid');
+        });
+    }
+}
