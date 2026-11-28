@@ -107,25 +107,62 @@ class MicrosoftCalendarService
     /**
      * @param  array<string, mixed>  $payload
      */
-    private function save(string $calendarId, ?string $calendarEventId, array $payload): Response
+    private function save(string $mailbox, ?string $calendarEventId, array $payload): Response
     {
-        $base = 'https://graph.microsoft.com/v1.0/users/'.rawurlencode($calendarId).'/calendar/events';
-        $request = Http::withToken($this->accessToken())->connectTimeout(5)->timeout(15);
+        $base = 'https://graph.microsoft.com/v1.0/users/'.rawurlencode($mailbox).'/calendar/events';
+        $token = $this->accessToken();
 
-        $response = $calendarEventId
-            ? $request->patch($base.'/'.$calendarEventId, $payload)
-            : $request->post($base, $payload);
+        if ($this->isGraphEventId($calendarEventId)) {
+            $response = Http::withToken($token)
+                ->connectTimeout(5)
+                ->timeout(15)
+                ->patch($base.'/'.rawurlencode($calendarEventId), $payload);
 
-        return $response->throw();
-    }
+            if ($response->successful()) {
+                return $response;
+            }
+        }
 
-    private function delete(string $calendarId, string $calendarEventId): void
-    {
-        Http::withToken($this->accessToken())
+        return Http::withToken($token)
             ->connectTimeout(5)
             ->timeout(15)
-            ->delete('https://graph.microsoft.com/v1.0/users/'.rawurlencode($calendarId).'/calendar/events/'.$calendarEventId)
+            ->post($base, $payload)
             ->throw();
+    }
+
+    private function delete(string $mailbox, string $calendarEventId): void
+    {
+        if (! $this->isGraphEventId($calendarEventId)) {
+            return;
+        }
+
+        $response = Http::withToken($this->accessToken())
+            ->connectTimeout(5)
+            ->timeout(15)
+            ->delete('https://graph.microsoft.com/v1.0/users/'.rawurlencode($mailbox).'/calendar/events/'.rawurlencode($calendarEventId));
+
+        if ($response->notFound()) {
+            return;
+        }
+
+        $response->throw();
+    }
+
+    private function isGraphEventId(?string $value): bool
+    {
+        $value = trim((string) $value);
+
+        return $value !== '' && str_starts_with($value, 'AAMk');
+    }
+
+    private function mailbox(?string $value): ?string
+    {
+        $value = trim((string) $value);
+        if ($value === '' || ! str_contains($value, '@')) {
+            return null;
+        }
+
+        return $value;
     }
 
     private function accessToken(): string
@@ -162,9 +199,9 @@ class MicrosoftCalendarService
 
     private function bookingCalendarId(Booking $booking): ?string
     {
-        return $booking->resource?->calendar_id
-            ?: config('services.microsoft.'.(($booking->resource?->slug === 'soundtunnel') ? 'soundtunnel_calendar' : 'studio_calendar'))
-            ?: config('services.microsoft.studio_calendar');
+        return $this->mailbox($booking->resource?->calendar_id)
+            ?: $this->mailbox(config('services.microsoft.'.(($booking->resource?->slug === 'soundtunnel') ? 'soundtunnel_calendar' : 'studio_calendar')))
+            ?: $this->mailbox(config('services.microsoft.studio_calendar'));
     }
 
     private function eventDetails(Event $event): string
@@ -201,9 +238,9 @@ class MicrosoftCalendarService
     {
         $event->loadMissing('resource');
 
-        return $event->resource?->calendar_id
-            ?: config('services.microsoft.events_calendar')
-            ?: ($event->location_type === 'soundtunnel'
+        return $this->mailbox($event->resource?->calendar_id)
+            ?: $this->mailbox(config('services.microsoft.events_calendar'))
+            ?: $this->mailbox($event->location_type === 'soundtunnel'
                 ? config('services.microsoft.soundtunnel_calendar')
                 : config('services.microsoft.studio_calendar'));
     }

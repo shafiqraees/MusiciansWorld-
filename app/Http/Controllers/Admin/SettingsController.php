@@ -106,7 +106,7 @@ class SettingsController extends Controller
             'type' => ['required', 'string', 'max:40'],
             'timezone' => ['required', 'timezone:all'],
             'capacity' => ['nullable', 'integer', 'min:0'],
-            'calendar_id' => ['nullable', 'string', 'max:190'],
+            'calendar_id' => ['nullable', 'email', 'max:190'],
             'is_active' => ['nullable', 'boolean'],
             'reason' => ['required', 'string', 'max:500'],
         ]);

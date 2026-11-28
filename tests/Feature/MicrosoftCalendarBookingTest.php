@@ -40,6 +40,7 @@ class MicrosoftCalendarBookingTest extends TestCase
         ]);
 
         $studio = Resource::where('slug', 'studio-a')->firstOrFail();
+        $studio->update(['calendar_id' => 'AAMkADZhYmQ3MGZjLWQ4M2UtNDU0My1hMGU2LWZlNTczOTU0ZTAzZ']);
         $starts = now()->addDays(3)->setTime(18, 0);
         $booking = Booking::create([
             'reference' => 'BKG-CAL-1',
@@ -62,6 +63,7 @@ class MicrosoftCalendarBookingTest extends TestCase
                 'rate' => 'standard',
                 'hourly_cents' => 4000,
             ],
+            'calendar_event_id' => 'calendar_demo_DEMO-BKG-1001',
             'calendar_sync_status' => 'pending',
         ]);
 
@@ -89,6 +91,7 @@ class MicrosoftCalendarBookingTest extends TestCase
                 && str_contains((string) ($body['body']['content'] ?? ''), 'Payment: Paid')
                 && ($body['showAs'] ?? null) === 'busy';
         });
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'users/AAMk'));
     }
 
     public function test_confirm_and_pay_posts_a_pending_hold_to_the_booking_calendar(): void
