@@ -70,7 +70,7 @@ class StripeController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($event, $record, $bookings, $calendar, $tickets) {
+            DB::transaction(function () use ($event, $record, $bookings, $calendar, $tickets, $pricing) {
                 $locked = WebhookEvent::whereKey($record->id)->lockForUpdate()->firstOrFail();
                 if ($locked->status === 'processed') {
                     return;
