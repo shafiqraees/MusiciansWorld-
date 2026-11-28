@@ -9,6 +9,7 @@ use App\Services\BookingService;
 use App\Services\BookingSms;
 use App\Services\ClientPricing;
 use App\Services\CustomerAccountService;
+use App\Services\MicrosoftCalendarService;
 use App\Services\NextivaSms;
 use App\Services\NotificationService;
 use App\Services\StripeService;
@@ -120,7 +121,7 @@ class BookingController extends Controller
         return response()->json($this->legacyPayload($booking));
     }
 
-    public function store(Request $request, BookingService $bookings, StripeService $stripe, CustomerAccountService $accounts, ClientPricing $pricing, NotificationService $notifications, NextivaSms $nextiva, BookingSms $texts)
+    public function store(Request $request, BookingService $bookings, StripeService $stripe, CustomerAccountService $accounts, ClientPricing $pricing, NotificationService $notifications, NextivaSms $nextiva, BookingSms $texts, MicrosoftCalendarService $calendar)
     {
         $data = $request->validate([
             'resourceId' => ['required', 'in:studio-a'],
@@ -170,6 +171,13 @@ class BookingController extends Controller
             ]);
             $notifications->bookingLeadAfterResponse($booking);
             $texts->confirmationAfterResponse($booking);
+            $bookingId = $booking->id;
+            app()->terminating(function () use ($calendar, $bookingId): void {
+                $fresh = Booking::with('resource')->find($bookingId);
+                if ($fresh && $fresh->status === 'pending_payment') {
+                    $calendar->syncBooking($fresh);
+                }
+            });
 
             $localStart = $booking->starts_at->copy()->timezone($booking->resource->timezone);
             $localEnd = $booking->ends_at->copy()->timezone($booking->resource->timezone);

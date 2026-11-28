@@ -63,11 +63,12 @@ class BookingPageController extends Controller
         ]);
     }
 
-    public function cancelled(Request $request)
+    public function cancelled(Request $request, MicrosoftCalendarService $calendar)
     {
         $booking = Booking::where('reference', $request->query('id'))->first();
         if ($booking && $booking->payment_status === 'pending') {
             $booking->update(['status' => 'cancelled', 'payment_status' => 'cancelled', 'hold_expires_at' => null]);
+            $calendar->cancelBooking($booking->fresh('resource'));
         }
 
         return view('book.cancelled', compact('booking'));

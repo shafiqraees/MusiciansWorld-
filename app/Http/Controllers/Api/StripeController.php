@@ -107,16 +107,18 @@ class StripeController extends Controller
                     CustomerMembership::where('stripe_subscription_id', $subscriptionId)->update(['status' => 'grace', 'grace_ends_at' => now()->addDays(7)]);
                 }
                 if ($event->type === 'checkout.session.expired') {
-                    Booking::where('stripe_checkout_session_id', $object->id)->where('status', 'pending_payment')->get()->each(function (Booking $booking) use ($pricing) {
+                    Booking::where('stripe_checkout_session_id', $object->id)->where('status', 'pending_payment')->get()->each(function (Booking $booking) use ($pricing, $calendar) {
                         $booking->update(['status' => 'expired', 'payment_status' => 'expired']);
                         $pricing->releaseForBooking($booking);
+                        $calendar->cancelBooking($booking->fresh('resource'));
                     });
                     Order::where('stripe_checkout_session_id', $object->id)->where('status', 'pending')->update(['status' => 'expired', 'payment_status' => 'expired']);
                 }
                 if ($event->type === 'checkout.session.async_payment_failed') {
-                    Booking::where('stripe_checkout_session_id', $object->id)->where('status', 'pending_payment')->get()->each(function (Booking $booking) use ($pricing) {
+                    Booking::where('stripe_checkout_session_id', $object->id)->where('status', 'pending_payment')->get()->each(function (Booking $booking) use ($pricing, $calendar) {
                         $booking->update(['status' => 'failed', 'payment_status' => 'failed', 'hold_expires_at' => null]);
                         $pricing->releaseForBooking($booking);
+                        $calendar->cancelBooking($booking->fresh('resource'));
                     });
                     Order::where('stripe_checkout_session_id', $object->id)->where('status', 'pending')->update(['status' => 'failed', 'payment_status' => 'failed']);
                 }
@@ -125,12 +127,13 @@ class StripeController extends Controller
                     Order::where('stripe_payment_intent_id', $object->id)->update(['payment_status' => 'failed']);
                 }
                 if ($event->type === 'charge.refunded' && ! empty($object->payment_intent)) {
-                    Booking::where('stripe_payment_intent_id', $object->payment_intent)->get()->each(function (Booking $booking) use ($object) {
+                    Booking::where('stripe_payment_intent_id', $object->payment_intent)->get()->each(function (Booking $booking) use ($object, $calendar) {
                         $booking->update(['payment_status' => 'refunded', 'status' => 'cancelled']);
                         FinancialTransaction::firstOrCreate(
                             ['idempotency_key' => 'booking-refund-'.$booking->id],
                             ['user_id' => $booking->user_id, 'transactable_type' => Booking::class, 'transactable_id' => $booking->id, 'type' => 'refund', 'status' => 'succeeded', 'amount_cents' => -1 * abs((int) ($object->amount_refunded ?? $booking->total_cents)), 'stripe_id' => $object->id ?? null]
                         );
+                        $calendar->cancelBooking($booking->fresh('resource'));
                     });
                     $orders = Order::where('stripe_payment_intent_id', $object->payment_intent)->with('tickets')->get();
                     foreach ($orders as $order) {

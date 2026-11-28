@@ -14,6 +14,7 @@ use App\Models\Order;
 use App\Models\User;
 use App\Services\BookingService;
 use App\Services\ClientPricing;
+use App\Services\MicrosoftCalendarService;
 use App\Services\StripeService;
 use App\Support\Finance;
 use Illuminate\Http\Request;
@@ -327,7 +328,7 @@ class AccountController extends Controller
         return redirect()->route('account.bookings')->with('success', 'Change request sent for '.$booking->reference.'. The booking stays confirmed until MWCN updates it.');
     }
 
-    public function payBooking(Request $request, Booking $booking, BookingService $bookings, StripeService $stripe)
+    public function payBooking(Request $request, Booking $booking, BookingService $bookings, StripeService $stripe, MicrosoftCalendarService $calendar)
     {
         abort_unless($booking->user_id === $request->user()->id, 403);
         abort_unless(
@@ -340,6 +341,7 @@ class AccountController extends Controller
             $bookings->refreshHold($booking);
             $session = $stripe->bookingCheckout($booking->fresh(['resource']));
             $booking->update(['stripe_checkout_session_id' => $session->id]);
+            $calendar->syncBooking($booking->fresh('resource'));
         } catch (RuntimeException $exception) {
             $message = match ($exception->getMessage()) {
                 'UNAVAILABLE' => 'That time is no longer available. Choose another open slot.',

@@ -25,12 +25,15 @@ class MicrosoftCalendarService
 
         try {
             $timezone = $booking->resource?->timezone ?: 'America/Phoenix';
+            $space = $booking->resource?->name ?: 'Studio A';
+            $title = $space.' — '.$booking->customer_name.' ['.$booking->reference.']';
             $payload = [
-                'subject' => ($booking->resource?->name ?: 'Studio A').' — '.$booking->customer_name.' ['.$booking->reference.']',
+                'subject' => $booking->payment_status === 'paid' ? $title : 'PENDING PAYMENT · '.$title,
                 'body' => ['contentType' => 'text', 'content' => $this->bookingDetails($booking)],
                 'start' => ['dateTime' => $booking->starts_at->format('Y-m-d\TH:i:s'), 'timeZone' => $timezone],
                 'end' => ['dateTime' => $booking->ends_at->format('Y-m-d\TH:i:s'), 'timeZone' => $timezone],
-                'location' => ['displayName' => ($booking->resource?->name ?: 'Studio A').', '.LOCATION],
+                'location' => ['displayName' => $space.', '.LOCATION],
+                'showAs' => $booking->payment_status === 'paid' ? 'busy' : 'tentative',
             ];
             $response = $this->save($calendarId, $booking->calendar_event_id, $payload);
             $booking->update(['calendar_event_id' => $response->json('id') ?: $booking->calendar_event_id, 'calendar_sync_status' => 'synced', 'calendar_sync_error' => null]);
